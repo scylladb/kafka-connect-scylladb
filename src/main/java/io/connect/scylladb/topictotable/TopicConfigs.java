@@ -454,6 +454,12 @@ public class TopicConfigs {
    */
   public Map<String, KafkaScyllaColumnMapper> getDeleteKeyMap(Collection<String> keyFields,
                                                               Predicate<String> primaryKeyColumn) {
+    return getDeleteKeyMap(keyFields, primaryKeyColumn, Function.identity());
+  }
+
+  public Map<String, KafkaScyllaColumnMapper> getDeleteKeyMap(Collection<String> keyFields,
+                                                              Predicate<String> primaryKeyColumn,
+                                                              Function<String, String> primaryKeyColumnName) {
     Map<String, KafkaScyllaColumnMapper> deleteKeyMap = new HashMap<>();
     Set<String> boundColumns = new HashSet<>();
     for (String keyField : keyFields) {
@@ -475,18 +481,22 @@ public class TopicConfigs {
     // Resolve every value namesake before considering an own-name fallback.
     for (String keyField : keyFields) {
       if (!tablePartitionKeyMap.isEmpty() || deleteKeyMap.containsKey(keyField)
-          || valueFieldColumns.containsKey(keyField) || boundColumns.contains(columnId(keyField))) {
+          || valueFieldColumns.containsKey(keyField)) {
         continue;
       }
       if (primaryKeyColumn.test(keyField)) {
-        String source = physicalColumnSources.get(columnId(keyField));
+        String column = primaryKeyColumnName.apply(keyField);
+        if (boundColumns.contains(columnId(column))) {
+          continue;
+        }
+        String source = physicalColumnSources.get(columnId(column));
         if (source != null) {
           throw new DataException(String.format(
                   "Cannot delete by key field '%s': primary key column '%s' is explicitly mapped from '%s'. "
-                          + "Configure a key mapping for this column.", keyField, keyField, source));
+                          + "Configure a key mapping for this column.", keyField, column, source));
         }
-        boundColumns.add(columnId(keyField));
-        deleteKeyMap.put(keyField, new KafkaScyllaColumnMapper(keyField));
+        boundColumns.add(columnId(column));
+        deleteKeyMap.put(keyField, new KafkaScyllaColumnMapper(column));
       }
     }
     return deleteKeyMap;

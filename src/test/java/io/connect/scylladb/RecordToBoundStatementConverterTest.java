@@ -34,6 +34,7 @@ import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
@@ -259,6 +260,35 @@ public class RecordToBoundStatementConverterTest {
 
     UdtValue bound = (UdtValue) bind("attachment", Collections.singletonMap("data", new byte[] {1, 2}));
     assertEquals(ByteBuffer.wrap(new byte[] {1, 2}), bound.getByteBuffer("data"));
+  }
+
+  @Test
+  public void bindsTopLevelByteBuffers() {
+    // AvroConverter gives BYTES as a ByteBuffer; only the bytes between position and limit are bound.
+    ByteBuffer raw = ByteBuffer.wrap(new byte[] {9, 1, 2, 7});
+    raw.position(1).limit(3);
+    bindRawBytes(raw);
+
+    verify(boundStatement).setByteBuffer("raw", ByteBuffer.wrap(new byte[] {1, 2}));
+    assertEquals(1, raw.position());
+    assertEquals(3, raw.limit());
+  }
+
+  @Test
+  public void bindsDirectByteBuffers() {
+    ByteBuffer raw = ByteBuffer.allocateDirect(3).put(new byte[] {1, 2, 3});
+    raw.flip();
+    bindRawBytes(raw);
+
+    verify(boundStatement).setByteBuffer("raw", ByteBuffer.wrap(new byte[] {1, 2, 3}));
+    assertEquals(0, raw.position());
+  }
+
+  private void bindRawBytes(ByteBuffer raw) {
+    when(preparedStatement.bind()).thenReturn(boundStatement);
+    Schema schema = SchemaBuilder.struct().field("raw", Schema.BYTES_SCHEMA).build();
+    SinkRecord record = new SinkRecord("topic", 0, null, null, schema, new Struct(schema).put("raw", raw), 0);
+    new RecordToBoundStatementConverter(preparedStatement).convert(record, null, ScyllaDbConstants.INSERT_OPERATION);
   }
 
   @Test
@@ -676,10 +706,13 @@ public class RecordToBoundStatementConverterTest {
 
   /** A prepared delete whose only marker is the primary key column, under any of the given spellings. */
   PreparedStatement preparedDelete(String... primaryKeyColumn) {
-    ColumnDefinitions variables = mock(ColumnDefinitions.class);
+    List<ColumnDefinition> columns = new ArrayList<>();
     for (String spelling : primaryKeyColumn) {
-      when(variables.contains(spelling)).thenReturn(true);
+      ColumnDefinition definition = mock(ColumnDefinition.class);
+      when(definition.getName()).thenReturn(CqlIdentifier.fromCql(spelling));
+      columns.add(definition);
     }
+    ColumnDefinitions variables = DefaultColumnDefinitions.valueOf(columns);
     PreparedStatement prepared = mock(PreparedStatement.class);
     when(prepared.getVariableDefinitions()).thenReturn(variables);
     when(prepared.bind()).thenReturn(boundStatement);
@@ -747,6 +780,44 @@ public class RecordToBoundStatementConverterTest {
     assertEquals(1, state.parameters);
     verify(boundStatement).setLong("id", 7L);
     verify(boundStatement, never()).setLong("id", 99L);
+  }
+
+  @Test
+  public void shouldBindUnmappedMixedCaseFallbackToResolvedPrimaryKey() {
+    Schema keySchema = SchemaBuilder.struct().name("key").field("userKey", Schema.INT64_SCHEMA).build();
+
+    RecordToBoundStatementConverter.State state = delete("name=value.name", "\"userKey\"",
+        new Struct(keySchema).put("userKey", 1L));
+
+    assertEquals(1, state.parameters);
+    verify(boundStatement).setLong("\"userKey\"", 1L);
+  }
+
+  @Test
+  public void shouldRejectDeleteFallbackOverQuotedMixedCaseValueMapping() {
+    Schema keySchema = SchemaBuilder.struct().name("key").field("userKey", Schema.INT64_SCHEMA).build();
+
+    DataException ex = assertThrows(DataException.class,
+        () -> delete("\"userKey\"=value.foo", "\"userKey\"", new Struct(keySchema).put("userKey", 1L)));
+
+    assertTrue(ex.getMessage(), ex.getMessage().contains("userKey"));
+    assertTrue(ex.getMessage(), ex.getMessage().contains("value.foo"));
+    verify(boundStatement, never()).setLong(anyString(), anyLong());
+  }
+
+  @Test
+  public void shouldIgnoreMixedCaseFallbackAfterValueNamesakeBindsColumn() {
+    Schema keySchema = SchemaBuilder.struct().name("key")
+        .field("userKey", Schema.INT64_SCHEMA)
+        .field("alias", Schema.INT64_SCHEMA)
+        .build();
+
+    RecordToBoundStatementConverter.State state = delete("\"userKey\"=value.alias", "\"userKey\"",
+        new Struct(keySchema).put("userKey", 99L).put("alias", 7L));
+
+    assertEquals(1, state.parameters);
+    verify(boundStatement).setLong("\"userKey\"", 7L);
+    verify(boundStatement, never()).setLong(anyString(), eq(99L));
   }
 
   @Test

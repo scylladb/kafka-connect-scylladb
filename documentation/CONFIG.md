@@ -231,9 +231,14 @@ the sanitized name may be another subscribed topic.
   expiration time, and write timestamp of the record using the special properties ``__ttl``, ``__expiration``,
   and ``__timestamp``.
   ``__ttl`` must reference an Integer field containing a relative lifetime in seconds.
-  ``__expiration`` must reference a Kafka Timestamp, or a Unix epoch time as an integer (or a string holding one)
-  in the unit set by ``expirationUnit``, which it requires; an expiry of ``0``, in either form, means the record
-  never expires. Its path may step into nested structs or maps, as in ``__expiration=value.metadata.exp``.
+  ``__expiration`` accepts a Kafka Connect Timestamp or Date, an ISO-8601 string, or a Unix epoch time as an
+  integer or integer string in the unit set by ``expirationUnit``. Date-only strings require hyphens
+  (``YYYY-MM-DD``, for example ``2026-12-01``). They expire at midnight UTC, as does a Connect Date.
+  Digit-only strings such as ``20261201`` are epoch integers in the configured unit, including ``SECONDS``.
+  An ISO-8601 date-time must include ``Z`` or a UTC offset. Both extended and basic forms are accepted,
+  for example ``2026-12-01T09:30:00+05:30`` and ``20261201T093000+0530``.
+  A zero integer, integer string, or Kafka Connect Timestamp means the record never expires.
+  The path may step into nested structs or maps, as in ``__expiration=value.metadata.exp``.
   The connector calculates a per-record TTL from the absolute expiration time. A negative expiry, or a TTL above
   ScyllaDB's maximum of 20 years (630720000 seconds), fails the record: it goes to the errant record reporter under
   ``errors.tolerance``, or, without a reporter, ``behavior.on.error`` decides.
@@ -282,7 +287,7 @@ the sanitized name may be another subscribed topic.
   It has no default and is required whenever the mapping contains ``__expiration``, since integers read in the
   wrong unit may get a wrong TTL with no error, be treated as expired and by default delete their rows, or fail
   as too far in the future.
-  A Kafka Timestamp field still needs the setting, which it then ignores.
+  Kafka Connect Timestamp and Date values and ISO-8601 strings ignore the configured unit.
 
 ``topic.my_topic.my_ks.my_table.behaviorOnExpired``
 
@@ -504,6 +509,18 @@ the sanitized name may be another subscribed topic.
   * Type: List
   * Importance: Medium
   * Default Value: ""
+
+``scylladb.offset.commit.after.every.batch``
+
+  Request an extra Kafka offset commit after each successful batch of ScyllaDB writes. Kafka Connect
+  commits periodically in both modes using the worker's ``offset.flush.interval.ms`` setting. Set this
+  to ``true`` to restore the previous per-batch requests: fewer records may be replayed after a restart,
+  but offset writes to Kafka
+  and, when enabled, ScyllaDB increase. Empty batches and failed batches do not request a commit.
+
+  * Type: Boolean
+  * Importance: Medium
+  * Default Value: False
 
 ### ScyllaDB
 
