@@ -70,6 +70,11 @@ public abstract class RecordConverter<T> {
         return true;
     }
 
+    /** Resolves a name already accepted by {@link #isPrimaryKeyColumn(String)} to its exact destination. */
+    protected String primaryKeyColumnName(String column) {
+        return column;
+    }
+
     public T convert(SinkRecord record, TopicConfigs topicConfigs, String operationType) {
         Object recordObject = ScyllaDbConstants.DELETE_OPERATION.equals(operationType) ?
                 record.key() : record.value();
@@ -90,7 +95,7 @@ public abstract class RecordConverter<T> {
             }
             findRecordTypeAndConvert(result, recordObject,
                     topicConfigs != null && topicConfigs.getMappingStringForTopic() != null
-                            ? topicConfigs.getDeleteKeyMap(keyFields, this::isPrimaryKeyColumn)
+                            ? topicConfigs.getDeleteKeyMap(keyFields, this::isPrimaryKeyColumn, this::primaryKeyColumnName)
                             : TopicConfigs.getUnmappedDeleteKeyMap(keyFields, this::isPrimaryKeyColumn));
             return result;
         }

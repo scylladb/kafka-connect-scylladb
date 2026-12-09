@@ -92,6 +92,12 @@ class RecordToBoundStatementConverter extends RecordConverter<RecordToBoundState
     return preparedStatement.getVariableDefinitions().contains(column);
   }
 
+  @Override
+  protected String primaryKeyColumnName(String column) {
+    ColumnDefinitions variables = preparedStatement.getVariableDefinitions();
+    return variables.get(variables.firstIndexOf(column)).getName().asCql(true);
+  }
+
   protected RecordToBoundStatementConverter.State newValue() {
     BoundStatement boundStatement = this.preparedStatement.bind();
     return new State(boundStatement);
