@@ -353,7 +353,7 @@ public class QuotedColumnNamesIT {
   }
 
   private static Map<String, String> flaggedSettings(Map<String, String> settings, String table) {
-    settings.put(mapping(table), "userKey=key.userKey, itemId=key.itemId, name=value.name");
+    settings.put(mapping(table), "\"userKey\"=key.userKey, \"itemId\"=key.itemId, name=value.name");
     settings.put(ScyllaDbSinkConnectorConfig.DELETES_FIELD_CONFIG, "value.op");
     settings.put(ScyllaDbSinkConnectorConfig.DELETES_VALUES_CONFIG, "delete");
     return settings;
@@ -361,7 +361,7 @@ public class QuotedColumnNamesIT {
 
   private static Map<String, String> expirySettings(Map<String, String> settings, String table) {
     settings.put(mapping(table),
-        "userKey=key.userKey, itemId=key.itemId, name=value.name, __expiration=value.exp");
+        "\"userKey\"=key.userKey, \"itemId\"=key.itemId, name=value.name, __expiration=value.exp");
     settings.put(topicPrefix(table) + ".expirationUnit", "SECONDS");
     settings.put(topicPrefix(table) + ".behaviorOnExpired", "DELETE");
     return settings;
