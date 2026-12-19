@@ -8,6 +8,7 @@ import org.apache.kafka.connect.sink.SinkRecord;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.time.Instant;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -29,6 +30,35 @@ public class ScyllaDbSinkConnectorConfigTest {
     settings = new HashMap<>();
     settings.put(ScyllaDbSinkConnectorConfig.KEYSPACE_CONFIG, "scylladb");
     config = null;
+  }
+
+  @Test
+  public void topicTimestampCodecUsesExplicitOffsetBeforeTopicZone() {
+    settings.put("topic.events.eu.codec.timeZone", "Asia/Kolkata");
+    config = new ScyllaDbSinkConnectorConfig(settings);
+    assertTrue(config.topicWiseConfigs.isEmpty());
+    TopicTimestampCodec codec = config.timestampCodecs.get("events.eu");
+    assertEquals(Instant.parse("2023-12-31T18:30:00Z"), codec.parse("seen", "2024-01-01"));
+    assertEquals(Instant.parse("2024-01-01T00:00:00Z"), codec.parse("seen", "2024-01-01+0000"));
+    assertEquals(Instant.parse("2024-01-01T06:30:00Z"), codec.parse("seen", "2024-01-01 12:00:00"));
+    assertEquals(Instant.parse("2024-01-01T10:00:00Z"), codec.parse("seen", "2024-01-01T12:00:00+0200"));
+  }
+
+  @Test
+  public void rejectsImpossibleDatesInsteadOfChangingTheDay() {
+    settings.put("topic.events.codec.timestamp", "dd/MM/yyyy");
+    TopicTimestampCodec codec = new ScyllaDbSinkConnectorConfig(settings).timestampCodecs.get("events");
+    assertEquals(Instant.parse("2024-02-29T00:00:00Z"), codec.parse("seen", "29/02/2024"));
+    assertThrows(DataException.class, () -> codec.parse("seen", "30/02/2024"));
+  }
+
+  @Test
+  public void rejectsInvalidTopicTimestampSettings() {
+    settings.put("topic.events.codec.timeZone", "Unknown/Zone");
+    assertThrows(ConfigException.class, () -> new ScyllaDbSinkConnectorConfig(settings));
+    settings.put("topic.events.codec.timeZone", "UTC");
+    settings.put("topic.events.codec.timestamp", "invalid");
+    assertThrows(ConfigException.class, () -> new ScyllaDbSinkConnectorConfig(settings));
   }
 
   @Test
