@@ -98,6 +98,7 @@ class AssetTests(unittest.TestCase):
             commit = signing.run(["git", "rev-parse", "refs/tags/2.0.8^{commit}"]).strip()
             with patch.object(signing, "verify_prepared", return_value=("2.0.8", tag_object, commit)):
                 signing.save_prepared()
+            subprocess.run(["git", "-c", "tag.gpgSign=false", "tag", "2.0.7"], check=True)
             subprocess.run(["git", "clone", "--bare", ".", "origin.git"],
                            check=True, capture_output=True)
             subprocess.run(["git", "remote", "add", "origin", str(root / "origin.git")],
@@ -130,6 +131,7 @@ class AssetTests(unittest.TestCase):
                 "if args[:2]==['release','create']:\n"
                 " assert not state['draft'] and not state['published']\n"
                 " assert all(flag in args for flag in ['--verify-tag','--draft','--generate-notes'])\n"
+                " assert args[args.index('--notes-start-tag') + 1] == '2.0.7'\n"
                 " files=args[3:args.index('--verify-tag')]\n"
                 " assert len(files)==4 and all(Path(name).is_file() for name in files)\n"
                 " assert state['verified']==files[::2]\n"

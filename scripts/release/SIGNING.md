@@ -8,55 +8,65 @@ The public certificate in `publisher.asc` is safe to commit and is registered on
 * Identity: `ScyllaDB Publisher (scylladb/kafka-connect-scylladb) <publish.code@scylladb.com>`
 * Expiration: `2028-10-19T15:46:14+00:00`
 
-Choose **Release** (`release.yml`) to publish or **Release dry run**
-(`release-dry-run.yml`) to stage an unpublished Central deployment. Both accept
-`target-tag` and an optional `release-version`. Only Release offers `skip-tests`;
-dry runs always run project tests during validation. The dry-run workflow has
-read-only repository permissions and contains no release-blocker checks, SCM push,
-GitHub Release creation, or Confluent notification steps.
+## Release through a pull request
 
-Dispatch either workflow from `master`. Use `target-tag=master` for the next
-release, or a numeric historical `X.Y.Z` tag to rebuild its predecessor. Versions
-and tags have no `v` prefix. Both fresh runners use Java 25 and checksum-verified
-Maven 3.9.16; the connector still compiles for Java 11. Unsigned validation runs
-the existing project tests with Docker available. Signed CI phases skip unit and
-integration tests and Docker fixtures using `skipTests`, `skipITs`,
-`skipIntegrationTests`, and `docker.skip`; tests already ran before approval.
+Releases are published from a merged, version-only pull request. Nothing is pushed
+to `master`: the signed release commit is published through its tag.
 
-Both workflows use the same local composite actions for validation and signed
-preparation, and the same Make recipes and signing helpers for release operations.
-Each workflow first runs a `validate` job on its own runner without production
-signing or package-publishing credentials. Shown as `Pre-release checks`, it checks
-the dispatch branch, target-tag and optional release-version syntax before setting
-up Java or Maven. It checks the release tooling and target policy, then builds the
-release profile with signing disabled. Project tests run here unless `skip-tests`
-is selected for a real release; release helper tests always run.
-Validation records the exact target commit as a job output and rechecks `master`
-after the build, before approval is requested. Release also checks release
-blockers before validation, after the build, after approval, and before
-publication. Any open issue or pull request labelled `release-blocker` blocks
-Release, including historical tag releases and runs with `skip-tests` selected.
-Each check reads every page of blockers and fails if the GitHub API cannot be
-queried. Close the item or remove its label once the blocker is resolved.
-The summary explains that the remaining approval grants access to
-release credentials.
+1. From a clean checkout of current `master`, generate the version change and push it
+   to a `release/VERSION` branch of this repository (not a fork):
 
-Each workflow's `release` job depends on successful validation and uses a fresh
-runner. Only this job uses the GitHub deployment environment `release`, so approval
-is requested after validation finishes. It checks out the validated commit, rejects `master` if
-it has advanced, and independently checks target policy before importing keys.
-It does not restore the validation workspace or Maven cache. Signed preparation,
-signature verification, and publication or dry-run staging happen after approval;
-project tests are not repeated with production credentials. Historical tags are
-resolved only by validation, so moving a tag during the approval wait cannot change
-the source.
+   ```bash
+   git switch -c release/1.2.1 origin/master
+   python3 scripts/release/release_pr.py prepare --version 1.2.1
+   git commit -am 'Release 1.2.1'
+   git push origin release/1.2.1
+   ```
+
+2. Open the pull request against `master`. Keep exactly one commit. **Release PR**
+   (`release-pr.yml`) recomputes the change from the base revision and rejects any other
+   difference, checks release blockers, runs the project and release helper tests, and
+   builds the release profile unsigned. It has no release credentials.
+3. After approval and a successful **Release PR validation** job, use **Squash and
+   merge**. `master` requires signed commits, which GitHub's rebase merge does not
+   create. If `master` advanced, update the branch and let validation run again first.
+4. The merge starts **Release** (`release.yml`). Its `handoff` job checks the PR, the
+   exact merged source and the successful validation of that PR head. The `release` job
+   repeats those checks, then waits for approval of the `release` environment.
+5. Maven prepares the signed release commit and tag from the parent of the merged
+   commit. Publication stops unless the tagged source equals the merged PR exactly.
+   After Central accepts the release, only the tag is pushed. `master` may advance
+   during publication without affecting the release.
+6. Reopen development with an ordinary reviewed PR. Another release cannot be prepared
+   until it merges:
+
+   ```bash
+   python3 scripts/release/release_pr.py prepare-next --version 1.2.2-SNAPSHOT
+   ```
+
+If a merged release never started publishing, dispatch **Release** from `master` with
+its PR number. The same checks apply. Do not use this after a partial publication;
+follow the recovery steps below.
+
+## Dry run
+
+**Release dry run** (`release-dry-run.yml`) stages an unpublished Central deployment
+from `master` or a numeric historical `X.Y.Z` tag, with an optional `release-version`.
+It has read-only repository permissions and no blocker checks, tag push, GitHub Release
+or Confluent notification. Its `validate` job tests and builds without credentials,
+records the exact commit and rejects `master` if it has advanced. Its `release` job uses
+a fresh runner and the same signing and staging recipes as a release.
+
+Versions and tags have no `v` prefix. Runners use Java 25 and checksum-verified Maven
+3.9.16; the connector still compiles for Java 11. Signed phases skip project tests,
+which already ran before approval. Any open issue or pull request labelled
+`release-blocker` stops Release PR validation and Release. Close the item or remove its
+label once it is resolved.
 
 Job-level concurrency uses the same `connector-release` group for both workflows
 and serializes only `release`, including signed dry runs, with
-`cancel-in-progress: false`. Validation can run while another release is waiting
-for approval or publishing. The protected job still rechecks the validated commit
-after approval; Release also rechecks blockers, since either can change while it
-waits.
+`cancel-in-progress: false`. Release rechecks the merged PR and blockers after approval,
+since either can change while it waits.
 With the default single pending slot, a newer queued release job can replace a
 pending one; an active publishing job is never canceled by this concurrency rule.
 Cancel obsolete approval waits deliberately.
@@ -257,9 +267,9 @@ is spooled. Artifact upload and notification failures remain nonfatal.
 Forced cancellation can stop capture before logs are written. The signing helper
 allows its owned process group a two-second grace before forced termination;
 this does not guarantee complete cancellation diagnostics.
-After Central publication succeeds for `master`, the workflow pushes the signed
-commits and tag before signing GitHub assets so an asset-signing failure leaves
-the prepared Git objects available for recovery.
+After Central publication succeeds, the workflow pushes the signed tag before signing
+GitHub assets, so an asset-signing failure leaves the prepared Git objects available
+for recovery.
 
 After a partial release, **do not rerun preparation or the entire workflow**. Record
 the original launch SHA, `RELEASE_BASE_COMMIT`, prepared tag and signed commit IDs,
@@ -281,9 +291,9 @@ overwrite published assets or start another release to hide the partial result.
    appropriate. Never upload another release version to hide an uncertain result.
    Published coordinates are immutable.
 3. If publication succeeded but SCM push failed, recover the exact signed release
-   and development commits plus annotated tag from an intact original local
+   commit and annotated tag from an intact original local
    checkout or a trusted retained copy. Verify them with the public certificate and original baseline,
-   check the remote branch and tag, then reconcile and push those exact objects.
+   check that the remote tag is absent, then push that exact tag.
    Sanitized log artifacts alone cannot reconstruct Git objects. If the objects
    are unavailable, stop and investigate rather than recreate or move the tag.
 4. If GitHub publication stopped, inspect whether the release is still a draft
@@ -298,8 +308,6 @@ overwrite published assets or start another release to hide the partial result.
 5. If only Confluent notification failed, send the message in the workflow summary
    or fallback issue manually. Do not run Maven or publish again.
 
-Historical releases continue to use the predecessor of the requested `X.Y.Z` tag,
-subject to the same credential safety checks. Tags use numeric `X.Y.Z`, without a `v` prefix. Only the validated SHA is handed to
-the release runner. As before, historical targets do not push changes, create a
-GitHub release or send email. Old POMs with unsupported signing/publishing plugins
+Historical targets are supported only by the dry run, which uses the predecessor of the
+requested `X.Y.Z` tag. Old POMs with unsupported signing or publishing plugins
 are rejected before importing credentials.
