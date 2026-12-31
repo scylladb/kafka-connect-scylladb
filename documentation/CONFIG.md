@@ -332,6 +332,32 @@ the sanitized name may be another subscribed topic.
   Overrides ``scylladb.deletes.values`` for this topic, as a comma-separated list.
 
 
+### Timestamp columns
+
+Use the exact Kafka topic name, including dots and hyphens. These settings apply to strings
+bound to CQL `timestamp` columns, including keys and nested values. They work without a table
+mapping and do not change write timestamps (`USING TIMESTAMP`) or expiration times.
+
+    topic.events.eu.codec.locale=en_US
+    topic.events.eu.codec.timeZone=UTC
+    topic.events.eu.codec.timestamp=CQL_TIMESTAMP
+
+Without any codec settings, strings must be ISO-8601 instants such as `2024-01-01T12:00:00Z`.
+Setting any of the three options enables the defaults shown above. `CQL_TIMESTAMP` accepts
+ISO dates and date-times with a space or `T` separator. An explicit offset such as `+0200`
+or `+02:00` takes precedence over the configured time zone. Dates without a time use the
+start of the day in that zone. For example, `2024-01-01+0000` means midnight UTC.
+
+The connector parses custom formats before sending the timestamp to ScyllaDB as epoch
+milliseconds. Invalid dates such as February 30 fail conversion.
+
+For a custom Java `DateTimeFormatter` pattern, set the locale for month names and the zone
+for local times. For example, these settings convert `01 janvier 2024 12:00` to `2024-01-01T11:00:00Z`.
+
+    topic.events.eu.codec.locale=fr_FR
+    topic.events.eu.codec.timeZone=Europe/Paris
+    topic.events.eu.codec.timestamp=dd MMMM uuuu HH:mm
+
 ### Write
 
 ``scylladb.consistency.level``

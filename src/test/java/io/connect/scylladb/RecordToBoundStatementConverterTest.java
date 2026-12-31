@@ -79,6 +79,30 @@ public class RecordToBoundStatementConverterTest {
   }
 
   @Test
+  public void parsesTopicTimestampsWithoutChangingTheSharedConverter() {
+    column(0, "seen", DataTypes.TIMESTAMP);
+    column(1, "history", DataTypes.listOf(DataTypes.TIMESTAMP));
+    Map<String, String> settings = new HashMap<>();
+    settings.put("topic.events.eu.codec.locale", "fr_FR");
+    settings.put("topic.events.eu.codec.timeZone", "Europe/Paris");
+    settings.put("topic.events.eu.codec.timestamp", "dd MMMM uuuu HH:mm");
+    RecordToBoundStatementConverter shared = new RecordToBoundStatementConverter(preparedStatement);
+    RecordToBoundStatementConverter converter = shared.withTimestampCodec(new TopicTimestampCodec("events.eu", settings));
+    RecordToBoundStatementConverter.State state = new RecordToBoundStatementConverter.State(boundStatement);
+    String value = "01 janvier 2024 12:00";
+    Instant expected = Instant.parse("2024-01-01T11:00:00Z");
+
+    converter.setStringField(state, "seen", value);
+    assertEquals(1, state.parameters);
+    verify(boundStatement).setInstant("seen", expected);
+    converter.setArray(state, "history", null, Collections.singletonList(value));
+    verify(boundStatement).set(eq(1), eq(Collections.singletonList(expected)), any(TypeCodec.class));
+    shared.setStringField(state, "seen", value);
+    verify(boundStatement).setString("seen", value);
+    assertThrows(DataException.class, () -> converter.setStringField(state, "seen", "invalid"));
+  }
+
+  @Test
   public void convertsSchemalessListOfMapsToListOfUdtValues() {
     column(0, "systems_sids", DataTypes.listOf(systemSidType()));
 

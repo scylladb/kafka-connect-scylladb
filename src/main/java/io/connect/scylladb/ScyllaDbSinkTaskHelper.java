@@ -52,6 +52,11 @@ public class ScyllaDbSinkTaskHelper {
     return topic.replaceAll("\\.", "_").replaceAll("-", "_");
   }
 
+  private RecordToBoundStatementConverter forTopic(RecordToBoundStatementConverter converter, String topic) {
+    TopicTimestampCodec codec = scyllaDbSinkConnectorConfig.timestampCodecs.get(topic);
+    return codec == null ? converter : converter.withTimestampCodec(codec);
+  }
+
   private TopicConfigs topicConfigsFor(String topic) {
     final Map<String, TopicConfigs> topicWiseConfigs = scyllaDbSinkConnectorConfig.topicWiseConfigs;
     final String sanitized = sanitizedTableName(topic);
@@ -132,7 +137,8 @@ public class ScyllaDbSinkTaskHelper {
       if (deletionEnabled) {
         if (this.session.tableExists(keyspace, tableName)) {
           fieldTimestamp = writeTimestamp != null ? writeTimestamp.micros(record) : null;
-          final RecordToBoundStatementConverter boundStatementConverter = this.session.delete(keyspace, tableName);
+          final RecordToBoundStatementConverter boundStatementConverter =
+                  forTopic(this.session.delete(keyspace, tableName), record.topic());
           final RecordToBoundStatementConverter.State state = boundStatementConverter.convert(record, topicConfigs, ScyllaDbConstants.DELETE_OPERATION);
           final String expiredHint = expired
                   ? " A record that has already expired deletes its row by its key; behaviorOnExpired=SKIP skips it instead."
@@ -167,7 +173,8 @@ public class ScyllaDbSinkTaskHelper {
       }
       try {
         this.session.createOrAlterTable(keyspace, tableName, record, topicConfigs);
-        final RecordToBoundStatementConverter boundStatementConverter = this.session.insert(keyspace, tableName, topicConfigs);
+        final RecordToBoundStatementConverter boundStatementConverter =
+                forTopic(this.session.insert(keyspace, tableName, topicConfigs), record.topic());
         final RecordToBoundStatementConverter.State state = boundStatementConverter.convert(record, topicConfigs, ScyllaDbConstants.INSERT_OPERATION);
         boundStatement = state.statement;
         if (topicConfigs != null && topicConfigs.getTtl() != null) {

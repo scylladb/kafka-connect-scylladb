@@ -8,6 +8,7 @@ import com.datastax.oss.driver.api.core.cql.ColumnDefinitions;
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 import com.datastax.oss.driver.api.core.cql.SimpleStatement;
 import com.datastax.oss.driver.api.core.cql.Statement;
+import com.datastax.oss.driver.api.core.type.DataTypes;
 import io.connect.scylladb.topictotable.TopicConfigs;
 import org.apache.kafka.common.record.TimestampType;
 import io.connect.scylladb.utils.ScyllaDbConstants;
@@ -20,6 +21,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.time.Instant;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -119,6 +121,29 @@ public class ScyllaDbSinkTaskHelperTest {
 
   static SinkRecord tombstone(String topic, long id) {
     return new SinkRecord(topic, 0, KEY_SCHEMA, key(id), null, null, 2L, 1000L, null);
+  }
+
+  @Test
+  public void bindsTheSameTimestampKeyForWritesAndDeletes() {
+    settings.put("topic.a.b-c.ks1.t1.deletesEnabled", "true");
+    settings.put("topic.a.b-c.codec.timestamp", "CQL_TIMESTAMP");
+    settings.put("topic.a.b-c.codec.timeZone", "Asia/Kolkata");
+    PreparedStatement prepared = statement.getPreparedStatement();
+    when(prepared.bind()).thenReturn(statement);
+    ColumnDefinition id = mock(ColumnDefinition.class);
+    when(id.getType()).thenReturn(DataTypes.TIMESTAMP);
+    when(variables.get(0)).thenReturn(id);
+    when(variables.contains("id")).thenReturn(true);
+    RecordToBoundStatementConverter shared = new RecordToBoundStatementConverter(prepared);
+    when(session.insert(eq("ks1"), eq("t1"), any())).thenReturn(shared);
+    when(session.delete("ks1", "t1")).thenReturn(shared);
+    ScyllaDbSinkTaskHelper helper = helper();
+    Map<String, String> key = Collections.singletonMap("id", "2024-01-01 12:00");
+
+    helper.getBoundStatementForRecord(new SinkRecord(TOPIC, 0, null, key, null, key, 1L, 1000L, null));
+    helper.getBoundStatementForRecord(new SinkRecord(TOPIC, 0, null, key, null, null, 2L, 2000L, null));
+
+    verify(statement, times(2)).setInstant("id", Instant.parse("2024-01-01T06:30:00Z"));
   }
 
   @Test

@@ -63,6 +63,7 @@ public class ScyllaDbSinkConnectorConfig extends AbstractConfig {
   public final String offsetStorageTable;
   public final long statementTimeoutMs;
   public final String loadBalancingLocalDc;
+  final Map<String, TopicTimestampCodec> timestampCodecs = new HashMap<>();
   public final Map<String, TopicConfigs> topicWiseConfigs;
   public final Integer ttl;
   public final BehaviorOnError behaviourOnError;
@@ -171,6 +172,12 @@ public class ScyllaDbSinkConnectorConfig extends AbstractConfig {
     Map<String, String> consistencyLevelSettings = new HashMap<>();
     for (final Map.Entry<String, String> entry : ((Map<String, String>) originals).entrySet()) {
       final String name2 = entry.getKey();
+      Matcher codec = TopicTimestampCodec.SETTING.matcher(name2);
+      if (codec.matches()) {
+        String topic = codec.group(1);
+        timestampCodecs.computeIfAbsent(topic, t -> new TopicTimestampCodec(t, originals));
+        continue;
+      }
       if (name2.startsWith("topic.") && hasTopicWiseConfigSuffix(name2)) {
         final Matcher m = this.matchTopicSetting(name2);
         if (entry.getValue() == null) {

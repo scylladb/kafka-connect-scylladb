@@ -55,6 +55,7 @@ class RecordToBoundStatementConverter extends RecordConverter<RecordToBoundState
     TEMPORAL_TYPES.put(Time.LOGICAL_NAME, DataTypes.TIME);
   }
 
+  private final TopicTimestampCodec timestampCodec;
   private final PreparedStatement preparedStatement;
 
   static class State {
@@ -83,7 +84,17 @@ class RecordToBoundStatementConverter extends RecordConverter<RecordToBoundState
   }
 
   RecordToBoundStatementConverter(PreparedStatement preparedStatement) {
+    this(preparedStatement, null);
+  }
+
+  private RecordToBoundStatementConverter(PreparedStatement preparedStatement, TopicTimestampCodec timestampCodec) {
     this.preparedStatement = preparedStatement;
+    this.timestampCodec = timestampCodec;
+  }
+
+  // The session caches converters by table, which can be shared by topics with different formats.
+  RecordToBoundStatementConverter withTimestampCodec(TopicTimestampCodec codec) {
+    return new RecordToBoundStatementConverter(preparedStatement, codec);
   }
 
   @Override
@@ -108,6 +119,14 @@ class RecordToBoundStatementConverter extends RecordConverter<RecordToBoundState
       String fieldName,
       String value
   ) {
+    if (timestampCodec != null) {
+      ColumnDefinitions variables = preparedStatement.getVariableDefinitions();
+      int index = variables.firstIndexOf(fieldName);
+      if (index >= 0 && DataTypes.TIMESTAMP.equals(variables.get(index).getType())) {
+        setInstantField(state, fieldName, timestampCodec.parse(fieldName, value));
+        return;
+      }
+    }
     state.statement = state.statement.setString(fieldName, value);
     state.parameters++;
   }
@@ -135,7 +154,11 @@ class RecordToBoundStatementConverter extends RecordConverter<RecordToBoundState
       String fieldName,
       Date value
   ) {
-    state.statement = state.statement.setInstant(fieldName, value.toInstant());
+    setInstantField(state, fieldName, value.toInstant());
+  }
+
+  private void setInstantField(State state, String fieldName, Instant value) {
+    state.statement = state.statement.setInstant(fieldName, value);
     state.parameters++;
   }
 
@@ -341,6 +364,9 @@ class RecordToBoundStatementConverter extends RecordConverter<RecordToBoundState
    * that accepts it (for example a JSON integer, which arrives as a Long, into an int column).
    */
   private Object toScalar(String fieldName, Object value, Schema schema, DataType dataType, CodecRegistry registry) {
+    if (timestampCodec != null && value instanceof String && DataTypes.TIMESTAMP.equals(dataType)) {
+      return timestampCodec.parse(fieldName, (String) value);
+    }
     if (value instanceof byte[] && dataType.equals(DataTypes.BLOB)) {
       // Connect BYTES values in records with a schema.
       return ByteBuffer.wrap((byte[]) value);
